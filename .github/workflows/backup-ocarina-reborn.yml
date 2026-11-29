@@ -1,1 +1,66 @@
+# Backup do Ocarina Reborn (Zelda: Ocarina of Time): a cada 3 horas confere a última release oficial
+# e, se for nova, guarda uma cópia aqui como release "reborn-<tag>" (não vira a "latest").
+# A release oficial já traz o instalador, as somas SHA-256 e o código-fonte (GPL-3.0). Nenhum arquivo do jogo.
+name: Backup do Ocarina Reborn
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '37 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag específica do Ocarina Reborn (vazio = a mais recente)'
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: ocarina-pc-native-build/ocarina-pc-native-build.github.io
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Conferir e copiar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ inputs.tag }}"
+          if [ -z "$tag" ]; then tag=$(gh api "repos/$UPSTREAM/releases/latest" -q .tag_name); fi
+          mine="reborn-$tag"
+          echo "Ocarina Reborn mais recente: $tag"
+
+          if gh release view "$mine" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Backup $mine já existe. Nada a fazer."; exit 0
+          fi
+
+          mkdir dl
+          gh release download "$tag" -R "$UPSTREAM" -D dl
+          if [ ! -f dl/Ocarina-Reborn-Alpha-Setup.exe ]; then
+            echo "A release $tag não tem o Ocarina-Reborn-Alpha-Setup.exe. Nada copiado."; exit 1
+          fi
+          (cd dl && sha256sum * > SHA256SUMS-backup.txt)
+
+          gh api "repos/$UPSTREAM/releases/tags/$tag" -q .body > upstream-notes.md || true
+          {
+            echo "> **Backup automático** da release [$tag](https://github.com/$UPSTREAM/releases/tag/$tag) do"
+            echo "> [Ocarina Reborn](https://github.com/$UPSTREAM), feito pelo Master Launcher."
+            echo "> O motor é software livre sob a GPL-3.0; o código-fonte desta versão vem anexado pela própria release."
+            echo "> Nenhum arquivo do jogo está incluído: o jogo é montado a partir da sua própria cópia."
+            echo
+            echo "---"
+            echo
+            cat upstream-notes.md
+          } > notes.md
+
+          gh release create "$mine" dl/* -R "$GITHUB_REPOSITORY" \
+            --title "Ocarina Reborn $tag (backup)" --notes-file notes.md --latest=false
 
