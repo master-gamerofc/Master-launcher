@@ -1,0 +1,76 @@
+name: Compilar VIctory-Belobug-AMD (copia de seguranca)
+
+# Compila o codigo do Belobug (o .zip guardado na release "belobug-fonte" deste repositorio)
+# e publica o programa pronto numa release "belobug-<versao>", que o Master Launcher instala.
+# O codigo nao e alterado. A licenca e GPL-3.0, entao o codigo vai junto na mesma release.
+# Para rodar: aba Actions > "Compilar VIctory-Belobug-AMD" > Run workflow.
+
+on:
+  workflow_dispatch:
+    inputs:
+      versao:
+        description: "Nome da versao (aparece no launcher)"
+        required: true
+        default: "a-publier-4eb6cfd"
+
+permissions:
+  contents: write
+
+jobs:
+  compilar:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSAO: ${{ inputs.versao }}
+    steps:
+      - name: Conferir o nome da versao
+        shell: pwsh
+        run: |
+          if ($env:VERSAO -notmatch '^[A-Za-z0-9._-]+$') { throw "Use so letras, numeros, ponto, traco e sublinhado na versao." }
+
+      - name: Baixar o codigo do Belobug (release belobug-fonte)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory fonte | Out-Null
+          gh release download belobug-fonte --repo "${{ github.repository }}" --pattern "*.zip" --dir fonte
+          $zip = Get-ChildItem fonte -Filter *.zip | Select-Object -First 1
+          if (-not $zip) { throw "A release belobug-fonte nao tem o .zip do codigo." }
+          Expand-Archive $zip.FullName -DestinationPath codigo
+          $raiz = (Get-ChildItem codigo -Recurse -Filter Cargo.lock | Select-Object -First 1).Directory.FullName
+          if (-not $raiz) { throw "Nao achei o Cargo.lock dentro do .zip." }
+          "RAIZ=$raiz" | Out-File $env:GITHUB_ENV -Append
+          "ZIPFONTE=$($zip.FullName)" | Out-File $env:GITHUB_ENV -Append
+
+      - name: Instalar o Rust da versao que o projeto pede
+        shell: pwsh
+        working-directory: ${{ env.RAIZ }}
+        run: rustup toolchain install
+
+      - name: Compilar (demora uns 15 a 30 minutos)
+        shell: pwsh
+        working-directory: ${{ env.RAIZ }}
+        run: cargo build --release --locked -p victory
+
+      - name: Montar o .zip do programa
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory pacote | Out-Null
+          Copy-Item "$env:RAIZ\target\release\victory.exe" pacote\
+          Copy-Item "$env:RAIZ\LICENSE" pacote\
+          Copy-Item "$env:RAIZ\README.md" pacote\README-Belobug.md
+          Compress-Archive -Path pacote\* -DestinationPath belobug-amd-windows-x64.zip
+          Get-FileHash belobug-amd-windows-x64.zip -Algorithm SHA256 | Format-List
+
+      - name: Publicar a release belobug-${{ inputs.versao }}
+        shell: pwsh
+        run: |
+          $notas = @"
+          Copia de seguranca do VIctory-Belobug-AMD, feito por Belobug (https://github.com/Belobug/VIctory-Belobug-AMD, repositorio fora do ar).
+          Compilado sem mudancas a partir do codigo do autor, que vai junto nesta release (licenca GPL-3.0).
+          Nao contem nenhum arquivo do jogo. Instale pelo Master Launcher.
+          "@
+          gh release create "belobug-$env:VERSAO" belobug-amd-windows-x64.zip "$env:ZIPFONTE" `
+            --repo "${{ github.repository }}" `
+            --title "VIctory-Belobug-AMD $env:VERSAO (copia de seguranca)" `
+            --notes $notas --latest=false
